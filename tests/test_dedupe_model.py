@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from agents.extensions.models.litellm_model import LitellmModel
+
 from strix.config import loader
 from strix.config.settings import DedupeSettings
-from strix.report.dedupe import _dedupe_model_settings
+from strix.report.dedupe import _dedupe_model, _dedupe_model_settings
 
 
 if TYPE_CHECKING:
@@ -16,12 +18,16 @@ if TYPE_CHECKING:
     import pytest
 
 
-def test_dedupe_key_sent_per_call_not_via_global_env() -> None:
-    dedupe = DedupeSettings(STRIX_DEDUPE_MODEL="deepseek/cheap", DEDUPE_LLM_API_KEY="dedupe-key")
-    settings = _dedupe_model_settings(dedupe, "deepseek/cheap", 300)
-    # The key rides on the request, so a shared-provider main key can't clobber
-    # it (and vice versa) through the global provider env var.
-    assert (settings.extra_args or {})["api_key"] == "dedupe-key"
+def test_dedicated_dedupe_credentials_are_bound_to_model() -> None:
+    dedupe = DedupeSettings(
+        STRIX_DEDUPE_MODEL="deepseek/cheap",
+        DEDUPE_LLM_API_KEY="dedupe-key",
+        DEDUPE_LLM_API_BASE="https://dedupe.example/v1",
+    )
+    model = _dedupe_model(dedupe, "deepseek/cheap")
+    assert isinstance(model, LitellmModel)
+    assert model.api_key == "dedupe-key"
+    assert model.base_url == "https://dedupe.example/v1"
 
 
 def test_dedupe_settings_omit_api_key_when_unset() -> None:
@@ -38,10 +44,10 @@ def test_dedupe_endpoint_sent_per_call() -> None:
         DEDUPE_LLM_API_BASE="https://dedupe.example/v1",
     )
     settings = _dedupe_model_settings(dedupe, "openai/cheap", 300)
-    # A distinct dedupe endpoint rides on the request instead of the
-    # process-wide base URL, so it can't clobber the main model's endpoint.
-    assert (settings.extra_args or {})["api_base"] == "https://dedupe.example/v1"
-    assert (settings.extra_args or {})["api_key"] == "dedupe-key"
+    # Credentials and endpoint belong to the dedicated model instance; the
+    # request settings must not duplicate LitellmModel's explicit kwargs.
+    assert "api_base" not in (settings.extra_args or {})
+    assert "api_key" not in (settings.extra_args or {})
 
 
 def test_dedicated_dedupe_model_uses_own_headers_not_main() -> None:
