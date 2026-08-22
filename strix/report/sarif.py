@@ -183,9 +183,10 @@ def _stride_legs_for_cwe(cwe: str | None) -> tuple[str, ...]:
     finding gets at least one leg tag."""
     if not cwe:
         return _DEFAULT_STRIDE_LEGS
-    digits = "".join(c for c in str(cwe) if c.isdigit())
-    if not digits:
+    normalised = _normalise_cwe(str(cwe))
+    if not normalised:
         return _DEFAULT_STRIDE_LEGS
+    digits = normalised.removeprefix("CWE-")
     return _CWE_TO_STRIDE.get(digits, _DEFAULT_STRIDE_LEGS)
 
 
@@ -751,11 +752,31 @@ def _rule_id(report: dict[str, Any]) -> str:
 
 
 def _normalise_cwe(value: str) -> str | None:
-    """``CWE-306``, ``cwe:306``, ``306`` → ``CWE-306``."""
-    digits = "".join(c for c in value if c.isdigit())
-    if not digits:
-        return None
-    return f"CWE-{digits}"
+    """``CWE-306``, ``cwe:306``, ``306`` → ``CWE-306``.
+
+    Robustly extracts the first CWE identifier from mixed strings, ignoring
+    other numbers like CVEs or dates.
+    """
+    # 1. Try explicit CWE pattern first (CWE-NNN or cwe:NNN)
+    if match := re.search(r"(?i)cwe[:\-](\d+)", value):
+        return f"CWE-{match.group(1)}"
+
+    # 2. Fall back to finding the first standalone number or slug-like number
+    # that isn't part of a CVE-like pattern (YYYY-NNNN)
+    # We look for a sequence of digits that isn't preceded by 'CVE-'
+    # or part of a date-like hyphenated block.
+    if match := re.search(r"(?<!CVE[-/])\b(\d+)\b", value, re.IGNORECASE):
+        return f"CWE-{match.group(1)}"
+
+    # 3. Last resort: just the first block of digits if nothing else matches
+    # but only if it's not a huge number (likely not a CWE)
+    digits_match = re.search(r"(\d+)", value)
+    if digits_match:
+        digits = digits_match.group(1)
+        if len(digits) <= 5:  # CWEs are currently < 2000
+            return f"CWE-{digits}"
+
+    return None
 
 
 # Vulnerability-class keywords for the file-independent class

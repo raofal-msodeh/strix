@@ -242,3 +242,27 @@ def test_write_sarif_replaces_atomically_no_partial_on_reemit(tmp_path: Path) ->
     assert leftovers == []
     # And it parses as a complete document with both findings.
     assert len(_read(tmp_path)["runs"][0]["results"]) == 2
+
+def test_cwe_normalization_robustness() -> None:
+    from strix.report.sarif import _normalise_cwe, _stride_legs_for_cwe
+    
+    # Case 1: Mixed CVE and CWE string
+    mixed_input = "CVE-2024-1234 (related to CWE-79)"
+    assert _normalise_cwe(mixed_input) == "CWE-79"
+    
+    # Case 2: Multiple standalone numbers
+    multiple_numbers = "306 and 79"
+    assert _normalise_cwe(multiple_numbers) == "CWE-306"
+    
+    # Case 3: Slug-like input
+    slug_input = "cwe-89-sql-injection"
+    assert _normalise_cwe(slug_input) == "CWE-89"
+    
+    # Case 4: cwe: notation
+    notation_input = "cwe: 352"
+    assert _normalise_cwe(notation_input) == "CWE-352"
+
+    # Case 5: STRIDE legs mapping works with mixed input
+    # CWE-79 is in _CWE_TO_STRIDE as ("T", "I")
+    legs = _stride_legs_for_cwe(mixed_input)
+    assert legs == ("T", "I")
